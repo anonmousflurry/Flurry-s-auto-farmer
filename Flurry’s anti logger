@@ -1,0 +1,114 @@
+-- Anti Trade: auto declines/cancels every trade window
+-- RightShift = pause/resume (pause it when you WANT to trade)
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local env = (getgenv and getgenv()) or _G
+if env.AntiTradeRunning then return end
+env.AntiTradeRunning = true
+
+local enabled = true
+local WORDS = { "decline", "reject", "cancel", "deny" }
+local buttons = {}
+local lastClick = {}
+
+local function hasWord(str)
+	str = string.lower(str or "")
+	for _, word in ipairs(WORDS) do
+		if string.find(str, word, 1, true) then return true end
+	end
+	return false
+end
+
+local function isDeclineButton(btn)
+	if hasWord(btn.Name) then return true end
+	if btn:IsA("TextButton") and hasWord(btn.Text) then return true end
+	for _, child in ipairs(btn:GetDescendants()) do
+		if child:IsA("TextLabel") and hasWord(child.Text) then return true end
+	end
+	return false
+end
+
+local function isVisible(obj)
+	while obj and obj ~= playerGui do
+		if obj:IsA("GuiObject") and not obj.Visible then return false end
+		if obj:IsA("ScreenGui") and not obj.Enabled then return false end
+		obj = obj.Parent
+	end
+	return obj == playerGui
+end
+
+-- Only touch buttons that belong to a trade window
+local function isTradeRelated(btn)
+	local obj = btn.Parent
+	local depth = 0
+	while obj and obj ~= playerGui do
+		if string.find(string.lower(obj.Name), "trade", 1, true) then return true end
+		if depth < 3 and not obj:IsA("ScreenGui") then
+			for _, d in ipairs(obj:GetDescendants()) do
+				if d:IsA("TextLabel") and string.find(string.lower(d.Text), "trad", 1, true) then
+					return true
+				end
+			end
+		end
+		obj = obj.Parent
+		depth += 1
+	end
+	return false
+end
+
+local function click(btn)
+	if firesignal then
+		firesignal(btn.MouseButton1Click)
+		firesignal(btn.Activated)
+	elseif getconnections then
+		for _, signal in ipairs({ btn.MouseButton1Click, btn.Activated }) do
+			for _, c in ipairs(getconnections(signal)) do
+				c:Fire()
+			end
+		end
+	else
+		warn("[AntiTrade] Your executor can't click buttons (no firesignal/getconnections)")
+	end
+end
+
+local function track(obj)
+	if obj:IsA("GuiButton") then
+		buttons[obj] = true
+	end
+end
+
+for _, obj in ipairs(playerGui:GetDescendants()) do track(obj) end
+playerGui.DescendantAdded:Connect(track)
+playerGui.DescendantRemoving:Connect(function(obj)
+	buttons[obj] = nil
+	lastClick[obj] = nil
+end)
+
+UIS.InputBegan:Connect(function(input, typing)
+	if typing or input.KeyCode ~= Enum.KeyCode.RightShift then return end
+	enabled = not enabled
+	print("[AntiTrade] " .. (enabled and "ON" or "PAUSED"))
+end)
+
+task.spawn(function()
+	while task.wait(0.1) do
+		if enabled then
+			for btn in pairs(buttons) do
+				if isVisible(btn)
+					and os.clock() - (lastClick[btn] or 0) > 0.5
+					and isDeclineButton(btn)
+					and isTradeRelated(btn) then
+					lastClick[btn] = os.clock()
+					pcall(click, btn)
+				end
+			end
+		end
+	end
+end)
+
+print("[AntiTrade] ON (RightShift to pause)")
